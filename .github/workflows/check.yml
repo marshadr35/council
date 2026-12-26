@@ -1,0 +1,62 @@
+name: check
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install Claude Code and the agents
+        run: |
+          npm i -g --no-fund --no-audit @anthropic-ai/claude-code @openai/codex command-code @opencode/cli @kilocode/cli @qwen-code/qwen-code @github/copilot &
+          (curl -fsSL https://antigravity.google/cli/install.sh | bash) > agy.txt 2>&1 || tail -5 agy.txt &
+          (curl -fsSL https://dev.meta.ai/install.sh | bash) > muse.txt 2>&1 || tail -5 muse.txt &
+          wait
+          rm -f agy.txt muse.txt
+          claude --version
+          ls -la "$HOME/.local/bin" || true
+      - name: Clipboard tools and tmux
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y -q xvfb xclip wl-clipboard sway tmux > /dev/null; else brew install -q tmux > /dev/null; fi
+      - run: npx -y esbuild@0.25 hooks/clis.ts --bundle --format=esm --platform=node --outfile=ci/js/clis.js
+      - name: The mod's own tests
+        run: |
+          claude plugin validate .
+          claude plugin test .
+      - name: The real programs
+        if: ${{ !cancelled() }}
+        run: |
+          # Muse has a pretend model of its own, chosen by a flag the mod has no reason to know.
+          if [ -x "$HOME/.local/bin/muse" ]; then
+            mkdir -p "$RUNNER_TEMP/shim"
+            printf '#!/bin/sh\nif [ "$1" = exec ]; then shift; exec "%s" exec --provider echo "$@"; fi\nexec "%s" "$@"\n' "$HOME/.local/bin/muse" "$HOME/.local/bin/muse" > "$RUNNER_TEMP/shim/muse"
+            chmod +x "$RUNNER_TEMP/shim/muse"
+            export PATH="$RUNNER_TEMP/shim:$PATH"
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node ci/real.mjs "$HOME"; else node ci/real.mjs "$HOME"; fi
+      - name: The pane, in a real terminal
+        if: ${{ !cancelled() }}
+        run: node ci/pane.mjs "$HOME" qwen
+      - name: The clipboard under Wayland
+        if: ${{ runner.os == 'Linux' && !cancelled() }}
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+          echo 'xwayland disable' > sway.conf
+          sway -c sway.conf > sway.txt 2>&1 &
+          sleep 3
+          export WAYLAND_DISPLAY="$(basename "$(ls "$XDG_RUNTIME_DIR"/wayland-? | head -1)")"
+          node ci/real.mjs "$HOME" clipboard || { tail -20 sway.txt; exit 1; }

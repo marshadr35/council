@@ -1,0 +1,6 @@
+{
+  "name": "council",
+  "version": "0.10.2",
+  "description": "Other coding agents beside Claude: GPT (Codex), Gemini (agy), CommandCode, OpenCode, Kilo, Qwen, Muse and Copilot, through the CLIs you already have. Pick who is in, chat with them side by side, let them debate, let Claude run automatic rounds with them, hold roundtables and send helpers to do jobs.",
+  "types": "./types/index.d.ts"
+}
